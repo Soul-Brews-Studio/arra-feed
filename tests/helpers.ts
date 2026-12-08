@@ -17,7 +17,7 @@ export function fakeMaw(events: unknown[] = []) {
 /** A request the way the loader hands it to a handler: ctx = { request, query, body }. */
 export function call(fn: (c: any) => any, path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) {
   const url = new URL(`http://local${path}`);
-  const request = new Request(url, {
+  const request = new Request(url.href, {
     method: init.method ?? 'GET',
     headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),

@@ -46,7 +46,7 @@ describe.skipIf(SKIP)('inside arra\'s loader', () => {
   test('POST then GET at /api/feed/ and at /api/feed (no slash): the same route, the same events', async () => {
     const created = await postJson('/api/feed/', { oracle: 'loader-o', event: 'notice', message: 'via the loader' });
     expect(created.status).toBe(200);
-    expect(Object.keys(await created.json())).toEqual(['success', 'timestamp', 'tenant_id']);
+    expect(Object.keys(await created.json() as object)).toEqual(['success', 'timestamp', 'tenant_id']);
     const withSlash = await (await hit('/api/feed/?oracle=loader-o')).json() as any;
     const bare = await (await hit('/api/feed?oracle=loader-o')).json() as any;
     expect(withSlash.events).toHaveLength(1);
