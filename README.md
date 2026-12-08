@@ -60,3 +60,5 @@ just install    # copy this checkout to ~/.arra/plugins/feed
 ```
 
 The loader and parity tests need an arra checkout with SDK 0.2.1: set `ARRA_CORE_DIR` to it (default: a sibling `arra-oracle-v3`); without one they skip. Files stay at 250 lines or fewer. Server side: `index.ts`, `fd-handlers.ts`, `fd-events.ts`; the page is `feed.mjs`.
+
+Versioning: CalVer `yy.m.d-alpha.HMM`, `just calver` to bump.

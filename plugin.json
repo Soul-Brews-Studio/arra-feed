@@ -1,6 +1,6 @@
 {
   "name": "feed",
-  "version": "1.1.0",
+  "version": "26.12.8-alpha.1436",
   "description": "Workspace > Feed: the activity feed. GET and POST /api/feed/ keep oracle events as lines of feed.log in arra's data folder and merge in the events of maw-js; the page lists them with filters.",
   "entry": "./index.ts",
   "tier": "standard",
