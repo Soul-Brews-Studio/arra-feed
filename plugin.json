@@ -1,11 +1,13 @@
 {
   "name": "feed",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Workspace > Feed: the activity feed. GET and POST /api/feed/ keep oracle events as lines of feed.log in arra's data folder and merge in the events of maw-js; the page lists them with filters.",
   "entry": "./index.ts",
   "tier": "standard",
-  "pages": [{ "path": "/map?view=feed", "mjs": "feed.mjs" }],
-  "menu": [{ "section": "workspace", "label": "Feed", "path": "/map?view=feed", "order": 30, "hidden": true, "group": "hidden" }],
+  "sdk": "^0.2.1",
+  "host": { "needs": ["auth", "tenant"] },
+  "pages": [{ "path": "/feed", "mjs": "feed.mjs", "kind": "dom" }],
+  "menu": [{ "section": "workspace", "label": "Feed", "path": "/feed", "order": 30, "hidden": true, "group": "hidden" }],
   "apiRoutes": [
     { "path": "/api/feed/", "methods": ["GET", "POST"], "handler": "feed" }
   ],

@@ -1,7 +1,7 @@
 // Carried over from core's tests/http/feed/query-hardening.test.ts, run against the plugin handler.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { createFeed } from '../fd-handlers.ts';
-import { answer, call, fakeMaw, tmp } from './helpers.ts';
+import { answer, call, fakeHost, fakeMaw, tmp } from './helpers.ts';
 
 const root = tmp(), maw = fakeMaw();
 const saved = { dir: process.env.ORACLE_DATA_DIR, maw: process.env.MAW_JS_URL };
@@ -58,6 +58,6 @@ test('/api/feed rejects blank required fields and compacts line-injection input'
 test('the query is read from the URL when the loader hands none', async () => {
   const oracle = `url-${stamp}`;
   await postFeed(oracle);
-  const r = await answer(await feed({ request: new Request(`http://local/api/feed/?oracle=${oracle}`, { headers }) }));
+  const r = await answer(await feed({ request: new Request(`http://local/api/feed/?oracle=${oracle}`, { headers }), host: fakeHost(tenantId) }));
   expect(r.body.events.map((e: any) => e.oracle)).toEqual([oracle]);
 });

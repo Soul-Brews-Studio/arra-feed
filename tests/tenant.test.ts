@@ -1,10 +1,11 @@
 // Carried over from core's tests/http/feed/tenant-isolation.test.ts (the feed test; its dashboard test is not feed's), plus
-// the tenant header rules and the 401 gate.
+// the 401 gate. The tenant header rules (400 texts, tokens, API keys) belong to core's tenant wrapper: tests/loader-contract.test.ts
+// and tests/parity.test.ts run them through the real one.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createFeed } from '../fd-handlers.ts';
-import { answer, call, fakeMaw, tmp } from './helpers.ts';
+import { answer, call, fakeHost, fakeMaw, tmp } from './helpers.ts';
 
 const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 const tenantA = `tenant-feed-a-${stamp}`, tenantB = `tenant-feed-b-${stamp}`;
@@ -14,13 +15,12 @@ const maw = fakeMaw([
   { timestamp: '2026-06-17 09:00:01', tenant_id: tenantB, oracle: `remote-b-${stamp}`, host: 'maw', event: 'ping', project: 'b', sessionId: 'rb', message: 'remote b' },
   { timestamp: '2026-06-17 09:00:02', oracle: `remote-global-${stamp}`, host: 'maw', event: 'ping', project: 'global', sessionId: 'rg', message: 'remote global' },
 ]);
-const saved = { dir: process.env.ORACLE_DATA_DIR, maw: process.env.MAW_JS_URL, keys: process.env.ORACLE_TENANT_API_KEYS, tok: process.env.ORACLE_TENANT_TOKENS };
+const saved = { dir: process.env.ORACLE_DATA_DIR, maw: process.env.MAW_JS_URL };
 const restore = (k: string, v?: string) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
 beforeAll(() => { process.env.ORACLE_DATA_DIR = root; process.env.MAW_JS_URL = maw.url; });
 afterAll(() => {
   maw.stop();
   restore('ORACLE_DATA_DIR', saved.dir); restore('MAW_JS_URL', saved.maw);
-  restore('ORACLE_TENANT_API_KEYS', saved.keys); restore('ORACLE_TENANT_TOKENS', saved.tok);
 });
 const { feed } = createFeed();
 const as = (tenant: string) => ({ 'X-Oracle-Tenant': tenant });
@@ -51,29 +51,21 @@ test('a tenant writes under tenants/<id>/feed.log; no tenant writes feed.log wit
   expect(readFileSync(join(root, 'feed.log'), 'utf8')).toContain(` | default | plain-${stamp} | `);
 });
 
-test('tenant header rules answer 400 with core\'s text: invalid, conflicting, and a token that is required', async () => {
-  const bad = await answer(await call(feed, '/api/feed', { headers: { 'X-Oracle-Tenant': '../x' } }));
-  expect(bad).toMatchObject({ status: 400, body: { success: false, error: 'invalid tenant id' } });
-  const clash = await answer(await call(feed, '/api/feed', { headers: { 'X-Oracle-Tenant': 'a', 'X-Tenant-ID': 'b' } }));
-  expect(clash.body.error).toBe('conflicting tenant headers');
-  process.env.ORACLE_TENANT_TOKENS = 'locked=s3cret';
-  const need = await answer(await call(feed, '/api/feed', { headers: as('locked') }));
-  expect(need.body.error).toBe('tenant token required');
-  const wrong = await answer(await call(feed, '/api/feed', { headers: { ...as('locked'), 'X-Oracle-Tenant-Token': 'nope' } }));
-  expect(wrong.body.error).toBe('invalid tenant token');
-  const ok = await answer(await call(feed, '/api/feed', { headers: { ...as('locked'), 'X-Oracle-Tenant-Token': 's3cret' } }));
-  expect(ok.status).toBe(200);
-  delete process.env.ORACLE_TENANT_TOKENS;
-  process.env.ORACLE_TENANT_API_KEYS = `keyed=k-${stamp}`;
-  const viaKey = await answer(await call(feed, '/api/feed', { method: 'POST', headers: { 'X-API-Key': `k-${stamp}` }, body: { oracle: 'k', event: 'e' } }));
-  expect(viaKey.body.tenant_id).toBe('keyed');
+test('a caller host.auth refuses gets 401 { error: "Unauthorized", requiresAuth: true } on GET and POST, and nothing is written', async () => {
+  const before = readFileSync(join(root, 'feed.log'), 'utf8');
+  for (const method of ['GET', 'POST']) {
+    const r = await answer(await call(feed, '/api/feed/', { method, authorized: false, body: method === 'POST' ? { oracle: 'o', event: 'e' } : undefined }));
+    expect(r).toMatchObject({ status: 401, body: { error: 'Unauthorized', requiresAuth: true } });
+  }
+  expect(readFileSync(join(root, 'feed.log'), 'utf8')).toBe(before);
 });
 
-test('a caller the host does not authorize gets 401 { error: "Unauthorized", requiresAuth: true } on GET and POST', async () => {
-  const closed = createFeed({ authorize: () => false }).feed;
-  for (const method of ['GET', 'POST']) {
-    const r = await answer(await call(closed, '/api/feed/', { method, body: method === 'POST' ? { oracle: 'o', event: 'e' } : undefined }));
-    expect(r).toMatchObject({ status: 401, body: { error: 'Unauthorized', requiresAuth: true } });
+test('a host without auth or tenant (plugin.json host.needs missing) fails closed with a sentence, never serves the feed open', async () => {
+  const request = new Request('http://local/api/feed/');
+  for (const host of [undefined, { tenant: fakeHost().tenant }, { auth: fakeHost().auth }]) {
+    const r = await answer(await feed({ request, host }));
+    expect(r.status).toBe(500);
+    expect(r.body.error).toContain('host.auth and host.tenant');
   }
 });
 

@@ -1,23 +1,30 @@
-// fd-handlers.ts: GET and POST /api/feed/ as one handler. The loader calls it with { request, query, body, config }; a
+// fd-handlers.ts: GET and POST /api/feed/ as one handler. The loader calls it with { request, query, body, config, host }; a
 // 200 is returned as an object (the loader sends it as JSON), every other status as a Response so the body and status
 // match what core's own feed answered. Events live in the data folder's feed.log (one line each, see fd-events.ts) and
-// are merged with the events of maw-js, fetched over HTTP with a 2 second limit.
+// are merged with the events of maw-js, fetched over HTTP with a 2 second limit. Who the caller is comes from the host:
+// host.auth (the session check core's feed made) and host.tenant (the tenant core resolved, and its data path).
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   feedTimestampMs, formatLocalFeedLine, normalizeFeedLimit, parseLocalEvent, parseMawEvent, type FeedEvent,
 } from './fd-events.ts';
-import { DEFAULT_TENANT_ID, TENANT_HEADER, dataDir, tenantFeedPath, tenantOf } from './fd-tenant.ts';
 
+export const TENANT_HEADER = 'X-Oracle-Tenant';
+export const DEFAULT_TENANT_ID = 'default';
+/** The data folder: ORACLE_DATA_DIR, else ~/.arra-oracle-v2 (what core's config.ts resolves; read at call time). feed.log stays where core kept it. */
+export const dataDir = () => process.env.ORACLE_DATA_DIR?.trim() || join(homedir(), '.arra-oracle-v2');
 export const MAW_JS_DEFAULT = 'http://localhost:3456';
 const FIELDS = ['oracle', 'event', 'project', 'session_id', 'message'] as const;
-type Ctx = { request?: Request; query?: Record<string, unknown>; body?: unknown; config?: Record<string, unknown> };
+/** The two members of ctx.host this plugin names in plugin.json `host.needs` (docs/sdk/plugin-sdk.d.ts of arra, SDK 0.2.1). */
+export interface FeedHost {
+  tenant: { where(alias?: string): { params: string[] }; dataPath(path: string): string };
+  auth: { isAuthenticated(request: Request): boolean };
+}
+type Ctx = { request?: Request; query?: Record<string, unknown>; body?: unknown; config?: Record<string, unknown>; host?: Partial<FeedHost> };
 export interface Options {
   /** The data folder holding feed.log. Default: ORACLE_DATA_DIR, else ~/.arra-oracle-v2. */
   dir?: () => string;
-  /** Whether this caller may use the feed. Default: everyone. Phase B: the host's session check (PHASE-B.md). */
-  authorize?: (c: Ctx) => boolean | Promise<boolean>;
   fetch?: typeof fetch;
 }
 
@@ -35,12 +42,15 @@ export function createFeed(o: Options = {}) {
   };
   const mawUrl = (c: Ctx) => (process.env.MAW_JS_URL || text(c.config?.MAW_JS_URL) || MAW_JS_DEFAULT).replace(/\/$/, '');
 
+  /** feed.log of the caller's tenant: beside the default one, or under tenants/<id>/ (core's tenantDataPath, through the host). */
+  const feedPath = (c: Ctx) => c.host!.tenant!.dataPath(join(dir(), 'feed.log'));
+
   async function list(c: Ctx, tenantId: string | undefined) {
     try {
       const q = c.query ?? Object.fromEntries(new URL(c.request!.url).searchParams);
       const limit = normalizeFeedLimit(text(q.limit));
       const oracle = text(q.oracle), event = text(q.event), since = text(q.since);
-      const feedLog = tenantFeedPath(join(dir(), 'feed.log'), tenantId);
+      const feedLog = feedPath(c);
       let all: FeedEvent[] = [];
       if (existsSync(feedLog)) {
         const raw = readFileSync(feedLog, 'utf-8').trim().split('\n').filter(Boolean);
@@ -85,7 +95,7 @@ export function createFeed(o: Options = {}) {
       const { oracle, event, project, session_id, message } = b as Record<string, string | undefined>;
       const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
       const tenant = tenantId ?? DEFAULT_TENANT_ID;
-      const feedLog = tenantFeedPath(join(dir(), 'feed.log'), tenantId);
+      const feedLog = feedPath(c);
       let line: string;
       try {
         line = formatLocalFeedLine({ timestamp, tenantId: tenant, oracle, host: hostname(), event, project, sessionId: session_id, message });
@@ -102,11 +112,12 @@ export function createFeed(o: Options = {}) {
 
   /** GET lists, POST appends. Anything else is not routed here (the manifest names GET and POST). */
   async function feed(c: Ctx) {
-    let tenantId: string | undefined;
-    try { tenantId = c.request ? tenantOf(c.request.headers) : undefined; }
-    catch (e) { return json({ success: false, error: e instanceof Error ? e.message : String(e) }, 400); }  // core's outer tenant wrapper answers this shape
-    if (o.authorize && !(await o.authorize(c))) return json({ error: 'Unauthorized', requiresAuth: true }, 401);
-    const method = (c.request?.method ?? (c.body !== undefined ? 'POST' : 'GET')).toUpperCase();
+    const { auth, tenant } = c.host ?? {};
+    if (!auth || !tenant) return json({ error: 'feed needs host.auth and host.tenant: plugin.json host.needs must name them and sdk must be ^0.2.1' }, 500);
+    // core's tenant wrapper has already answered a bad or conflicting tenant header with 400 before a route runs; what is left is the session
+    if (!c.request || !auth.isAuthenticated(c.request)) return json({ error: 'Unauthorized', requiresAuth: true }, 401);
+    const tenantId = tenant.where().params[0];   // the tenant of this request, or undefined for none (id() would say 'default' for both)
+    const method = (c.request.method ?? (c.body !== undefined ? 'POST' : 'GET')).toUpperCase();
     return method === 'POST' ? create(c, tenantId) : list(c, tenantId);
   }
   return { feed };
